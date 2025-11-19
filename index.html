@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Spectra Audio Visualizer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" />
+  <style>
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #000;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    }
+    canvas {
+      display: block;
+    }
+    /* Custom Scrollbar for the panel */
+    ::-webkit-scrollbar {
+      width: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(0,0,0,0.3);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #444;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #666;
+    }
+
+    .glass-panel {
+      background: rgba(20, 20, 20, 0.85);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-left: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: -5px 0 25px rgba(0,0,0,0.5);
+    }
+
+    input[type=range] {
+      -webkit-appearance: none;
+      background: transparent;
+    }
+
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      height: 16px;
+      width: 16px;
+      border-radius: 50%;
+      background: #fff;
+      cursor: pointer;
+      margin-top: -6px;
+      box-shadow: 0 0 10px rgba(255,255,255,0.5);
+    }
+
+    input[type=range]::-webkit-slider-runnable-track {
+      width: 100%;
+      height: 4px;
+      cursor: pointer;
+      background: rgba(255,255,255,0.2);
+      border-radius: 2px;
+    }
+
+    /* Recording pulsing animation */
+    @keyframes pulse-red {
+      0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+      70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+    .recording-pulse {
+      animation: pulse-red 1.5s infinite;
+    }
+  </style>
+</head>
+<body>
+
+<!-- SVG Filter for RGB Split -->
+<svg style="display: none;">
+  <defs>
+    <filter id="rgb-split">
+      <feOffset in="SourceGraphic" dx="-2" dy="0" result="red"/>
+      <feOffset in="SourceGraphic" dx="2" dy="0" result="blue"/>
+      <feComponentTransfer in="red" result="red-ch">
+        <feFuncR type="identity"/>
+        <feFuncG type="discrete" tableValues="0"/>
+        <feFuncB type="discrete" tableValues="0"/>
+      </feComponentTransfer>
+      <feComponentTransfer in="blue" result="blue-ch">
+        <feFuncR type="discrete" tableValues="0"/>
+        <feFuncG type="discrete" tableValues="0"/>
+        <feFuncB type="identity"/>
+      </feComponentTransfer>
+      <feComponentTransfer in="SourceGraphic" result="green-ch">
+        <feFuncR type="discrete" tableValues="0"/>
+        <feFuncG type="identity"/>
+        <feFuncB type="discrete" tableValues="0"/>
+      </feComponentTransfer>
+      <feBlend mode="screen" in="red-ch" in2="green-ch" result="rg"/>
+      <feBlend mode="screen" in="rg" in2="blue-ch"/>
+    </filter>
+  </defs>
+</svg>
+
+<!-- Canvas -->
+<canvas id="visualizer"></canvas>
+
+<!-- Controls Toggle -->
+<button id="toggle-controls" class="fixed top-4 right-4 z-40 text-white bg-gray-800 bg-opacity-50 hover:bg-opacity-100 p-3 rounded-full transition-all">
+  <i class="fas fa-sliders-h"></i>
+</button>
+
+<!-- Controls Panel (Open by default now) -->
+<div id="controls-panel" class="fixed top-0 right-0 h-full w-80 glass-panel transition-transform duration-300 z-30 overflow-y-auto p-6 text-white">
+
+  <div class="flex justify-between items-center mb-6 border-b border-gray-700 pb-4">
+    <h2 class="text-xl font-bold text-cyan-400 tracking-wider">SPECTRA</h2>
+    <button id="close-controls" class="text-gray-400 hover:text-white">
+      <i class="fas fa-times"></i>
+    </button>
+  </div>
+
+  <!-- Audio Source -->
+  <div class="mb-6">
+    <h3 class="text-xs uppercase tracking-widest text-gray-500 mb-3 font-bold">Audio Source</h3>
+    <div class="flex space-x-2 mb-3">
+      <button id="btn-mic" class="flex-1 py-2 bg-gray-700 rounded text-sm hover:bg-cyan-600 transition">Microphone</button>
+      <button id="btn-file" class="flex-1 py-2 bg-gray-700 rounded text-sm hover:bg-cyan-600 transition">File Upload</button>
+    </div>
+    <input type="file" id="file-input" accept="audio/*" class="hidden">
+    <div id="file-name" class="text-xs text-gray-400 truncate italic h-4">Select a source to start</div>
+    <audio id="audio-element" class="hidden" crossorigin="anonymous"></audio>
+  </div>
+
+  <!-- Visual Mode -->
+  <div class="mb-6">
+    <h3 class="text-xs uppercase tracking-widest text-gray-500 mb-3 font-bold">Visual Mode</h3>
+    <select id="mode-select" class="w-full bg-gray-800 border border-gray-600 rounded p-2 text-sm focus:outline-none focus:border-cyan-400">
+      <option value="bars">Linear Bars</option>
+      <option value="circle">Circular Burst</option>
+      <option value="wave">Waveform</option>
+      <option value="dna">Double Helix</option>
+      <option value="orbs">Floating Orbs</option>
+    </select>
+  </div>
+
+  <!-- Sliders -->
+  <div class="space-y-5">
+    <div>
+      <div class="flex justify-between mb-1">
+        <label class="text-xs text-gray-400">Sensitivity</label>
+        <span id="val-sensitivity" class="text-xs text-cyan-400">1.2</span>
+      </div>
+      <input type="range" id="sensitivity" min="0.1" max="3.0" step="0.1" value="1.2">
+    </div>
+
+    <div>
+      <div class="flex justify-between mb-1">
+        <label class="text-xs text-gray-400">Smoothing</label>
+        <span id="val-smoothing" class="text-xs text-cyan-400">0.85</span>
+      </div>
+      <input type="range" id="smoothing" min="0.1" max="0.95" step="0.05" value="0.85">
+    </div>
+
+    <div>
+      <div class="flex justify-between mb-1">
+        <label class="text-xs text-gray-400">Details / Width</label>
+        <span id="val-barwidth" class="text-xs text-cyan-400">5</span>
+      </div>
+      <input type="range" id="bar-width" min="1" max="20" step="1" value="5">
+    </div>
+
+    <div>
+      <div class="flex justify-between mb-1">
+        <label class="text-xs text-gray-400">Trail (Motion Blur)</label>
+        <span id="val-trail" class="text-xs text-cyan-400">0.2</span>
+      </div>
+      <input type="range" id="trail" min="0.05" max="0.9" step="0.05" value="0.2">
+    </div>
+  </div>
+
+  <div class="my-6 border-t border-gray-700"></div>
+
+  <!-- Color & Effects -->
+  <div class="mb-6">
+    <h3 class="text-xs uppercase tracking-widest text-gray-500 mb-3 font-bold">Color & FX</h3>
+
+    <div class="flex items-center justify-between mb-3">
+      <label class="text-sm">Mirror/Symmetry</label>
+      <input type="checkbox" id="symmetry" checked class="w-4 h-4 accent-cyan-500">
+    </div>
+
+    <div class="flex items-center justify-between mb-3">
+      <label class="text-sm">Auto-Cycle Colors</label>
+      <input type="checkbox" id="auto-color" checked class="w-4 h-4 accent-cyan-500">
+    </div>
+
+    <div class="mt-4 mb-4">
+      <div class="flex justify-between mb-1">
+        <label class="text-xs text-gray-400">Base Hue</label>
+        <span id="val-hue" class="text-xs text-cyan-400">180</span>
+      </div>
+      <input type="range" id="hue" min="0" max="360" step="1" value="180">
+    </div>
+
+    <!-- Glitch Effect -->
+    <div>
+      <div class="flex justify-between mb-1">
+        <label class="text-xs text-gray-400 font-bold text-yellow-400">Glitch Intensity</label>
+        <span id="val-glitch" class="text-xs text-yellow-400">0.0</span>
+      </div>
+      <input type="range" id="glitch" min="0" max="1.0" step="0.05" value="0">
+    </div>
+  </div>
+
+  <div class="my-6 border-t border-gray-700"></div>
+
+  <!-- Recording Controls -->
+  <div class="mb-6">
+    <h3 class="text-xs uppercase tracking-widest text-gray-500 mb-3 font-bold">Video Recording</h3>
+    <div id="recording-controls">
+      <button id="btn-record" class="w-full py-3 bg-gray-700 hover:bg-red-600 rounded text-sm transition font-bold flex items-center justify-center gap-2">
+        <div class="w-3 h-3 bg-red-500 rounded-full" id="record-indicator"></div>
+        <span id="record-text">Start Recording</span>
+      </button>
+    </div>
+    <div id="record-status" class="text-xs text-gray-400 mt-2 text-center hidden">Recording... 00:00</div>
+  </div>
+
+</div>
+
+<script>
+  // --- Configuration & State ---
+  const config = {
+    mode: 'bars',
+    sensitivity: 1.2,
+    smoothing: 0.85,
+    barWidth: 5,
+    trail: 0.2,
+    symmetry: true,
+    autoColor: true,
+    baseHue: 180,
+    glitch: 0,
+    fftSize: 2048
+  };
+
+  // --- Global Variables ---
+  let audioCtx;
+  let analyser;
+  let source;
+  let streamDest; // Destination for recording
+  let dataArray;
+  let bufferLength;
+  let animationId;
+  let hueOffset = 0;
+  let orbParticles = [];
+
+  // Recording Vars
+  let mediaRecorder;
+  let recordedChunks = [];
+  let isRecording = false;
+  let recordingStartTime;
+  let recordingTimerInterval;
+
+  // Glitch state
+  let glitchFrameCount = 0;
+  let currentGlitchEffect = null;
+  const GLITCH_DURATION_MIN = 5;
+  const GLITCH_DURATION_MAX = 20;
+
+  // DOM Elements
+  const canvas = document.getElementById('visualizer');
+  const ctx = canvas.getContext('2d');
+  const audioElement = document.getElementById('audio-element');
+  const controlsPanel = document.getElementById('controls-panel');
+  const toggleBtn = document.getElementById('toggle-controls');
+
+  // --- Initialization ---
+  function init() {
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    setupUI();
+
+    // Start animation loop immediately (visuals only until audio starts)
+    createOrbParticles();
+    // Initialize dataArray for idle state
+    dataArray = new Uint8Array(config.fftSize / 2).fill(10);
+    bufferLength = dataArray.length; // Set bufferLength for idle mode
+    animate();
+
+    // Drag and Drop support
+    document.body.addEventListener('dragover', e => e.preventDefault());
+    document.body.addEventListener('drop', handleDrop);
+
+    // Auto-resume AudioContext on interaction
+    document.addEventListener('click', resumeAudioContext, { once: true });
+  }
+
+  function createOrbParticles() {
+    orbParticles = [];
+    for(let i=0; i<50; i++) {
+      orbParticles.push(createOrb());
+    }
+  }
+
+  function initAudio() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = config.fftSize;
+      bufferLength = analyser.frequencyBinCount;
+      dataArray = new Uint8Array(bufferLength);
+
+      // Create destination for recording
+      streamDest = audioCtx.createMediaStreamDestination();
+    }
+    resumeAudioContext();
+  }
+
+  function resumeAudioContext() {
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+  }
+
+  function resizeCanvas() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+  }
+
+  // --- Audio Sources ---
+  async function useMicrophone() {
+    initAudio();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (source) source.disconnect();
+
+      source = audioCtx.createMediaStreamSource(stream);
+
+      // Connect to analyser
+      source.connect(analyser);
+      // Connect to recording dest
+      source.connect(streamDest);
+
+      // Do NOT connect mic to ctx.destination (feedback loop)
+
+      updateStatus("Microphone Active");
+    } catch (err) {
+      console.error("Mic Error:", err);
+      alert("Microphone access denied.");
+    }
+  }
+
+  function useFile(file) {
+    initAudio();
+    const url = URL.createObjectURL(file);
+    audioElement.src = url;
+    audioElement.play();
+
+    if (source) source.disconnect();
+    source = audioCtx.createMediaElementSource(audioElement);
+
+    // Connect graph
+    source.connect(analyser);
+    source.connect(audioCtx.destination); // To speakers
+    source.connect(streamDest); // To recorder
+
+    document.getElementById('file-name').textContent = file.name;
+    updateStatus("Playing File");
+  }
+
+  function handleDrop(e) {
+    e.preventDefault();
+    const files = e.dataTransfer.files;
+    if (files.length > 0 && files[0].type.startsWith('audio/')) {
+      useFile(files[0]);
+      highlightBtn('btn-file');
+    }
+  }
+
+  // --- Recorder Logic ---
+  function toggleRecording() {
+    if (!isRecording) {
+      startRecording();
+    } else {
+      stopRecording();
+    }
+  }
+
+  function startRecording() {
+    if (!audioCtx) return alert("Select an audio source (mic or file) first!");
+
+    const canvasStream = canvas.captureStream(60); // 60 FPS
+    const audioStream = streamDest.stream;
+
+    // Combine tracks (Canvas Video + Audio Context Output)
+    const combinedStream = new MediaStream([
+      ...canvasStream.getTracks(),
+      ...audioStream.getTracks()
+    ]);
+
+    try {
+      // Prefer vp9 or vp8 for webm
+      const options = { mimeType: 'video/webm;codecs=vp9' };
+      if (!MediaRecorder.isTypeSupported(options.mimeType)) {
+        options.mimeType = 'video/webm'; // Fallback
+      }
+
+      mediaRecorder = new MediaRecorder(combinedStream, options);
+    } catch (e) {
+      console.error("MediaRecorder error:", e);
+      alert("Recording not supported in this browser configuration.");
+      return;
+    }
+
+    recordedChunks = [];
+    mediaRecorder.ondataavailable = (e) => {
+      if (e.data.size > 0) {
+        recordedChunks.push(e.data);
+      }
+    };
+
+    mediaRecorder.onstop = saveVideo;
+    mediaRecorder.start();
+
+    isRecording = true;
+    updateRecordUI(true);
+  }
+
+  function stopRecording() {
+    mediaRecorder.stop();
+    isRecording = false;
+    updateRecordUI(false);
+  }
+
+  function saveVideo() {
+    const blob = new Blob(recordedChunks, { type: 'video/webm' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.style.display = 'none';
+    a.href = url;
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    a.download = `spectra-visuals-${timestamp}.webm`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(url);
+    }, 100);
+    updateStatus("Video Saved!");
+  }
+
+  function updateRecordUI(recording) {
+    const btn = document.getElementById('btn-record');
+    const text = document.getElementById('record-text');
+    const indicator = document.getElementById('record-indicator');
+    const status = document.getElementById('record-status');
+
+    if (recording) {
+      btn.classList.replace('bg-gray-700', 'bg-red-600');
+      btn.classList.add('recording-pulse');
+      text.textContent = 'Stop Recording';
+      indicator.classList.replace('bg-red-500', 'bg-white');
+      status.classList.remove('hidden');
+
+      recordingStartTime = Date.now();
+      recordingTimerInterval = setInterval(() => {
+        const diff = Math.floor((Date.now() - recordingStartTime) / 1000);
+        const mins = Math.floor(diff / 60).toString().padStart(2, '0');
+        const secs = (diff % 60).toString().padStart(2, '0');
+        status.textContent = `Recording... ${mins}:${secs}`;
+      }, 1000);
+
+    } else {
+      btn.classList.replace('bg-red-600', 'bg-gray-700');
+      btn.classList.remove('recording-pulse');
+      text.textContent = 'Start Recording';
+      indicator.classList.replace('bg-white', 'bg-red-500');
+      status.classList.add('hidden');
+      clearInterval(recordingTimerInterval);
+    }
+  }
+
+
+  // --- Rendering Engine ---
+  function animate() {
+    animationId = requestAnimationFrame(animate);
+
+    if (analyser) {
+      analyser.smoothingTimeConstant = config.smoothing;
+      if (config.mode === 'wave') {
+        analyser.getByteTimeDomainData(dataArray);
+      } else {
+        analyser.getByteFrequencyData(dataArray);
+      }
+    } else {
+      // Keep dataArray filled with some minimal values for idle animation
+      if (dataArray) {
+        for(let i=0; i < dataArray.length; i++) {
+          dataArray[i] = 10 + Math.sin(Date.now() * 0.005 + i * 0.1) * 5;
+        }
+      }
+    }
+
+    // Background / Trail effect
+    ctx.fillStyle = `rgba(0, 0, 0, ${config.trail})`;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Auto Color Cycle
+    if (config.autoColor) {
+      hueOffset += 0.5;
+    }
+
+    // Render Selected Mode
+    ctx.save();
+    switch (config.mode) {
+      case 'bars': drawBars(); break;
+      case 'circle': drawCircle(); break;
+      case 'wave': drawWave(); break;
+      case 'dna': drawDNA(); break;
+      case 'orbs': drawOrbs(); break;
+    }
+    ctx.restore();
+
+    // Apply Glitch Effect
+    if (config.glitch > 0) {
+      applyGlitch();
+    }
+  }
+
+  function applyGlitch() {
+    const intensity = config.glitch;
+    ctx.filter = 'none'; // Reset filter each frame
+
+    if (intensity > 0) {
+      glitchFrameCount++;
+
+      if (currentGlitchEffect === null || glitchFrameCount > currentGlitchEffect.duration) {
+        if (Math.random() < intensity) {
+          currentGlitchEffect = {
+            type: Math.floor(Math.random() * 5), // 0: slice, 1: rgb, 2: noise, 3: vertical jitter, 4: color shift
+            duration: Math.random() * (GLITCH_DURATION_MAX - GLITCH_DURATION_MIN) + GLITCH_DURATION_MIN
+          };
+          glitchFrameCount = 0;
+        } else {
+          currentGlitchEffect = null;
+        }
+      }
+
+      if (currentGlitchEffect) {
+        switch (currentGlitchEffect.type) {
+          case 0: // Horizontal slice displacement + color shift
+            const sliceHeight = Math.random() * (canvas.height * 0.05) + 2;
+            const sliceY = Math.random() * canvas.height;
+            const xOffset = (Math.random() - 0.5) * (canvas.width * 0.05) * intensity * 5;
+
+            ctx.drawImage(canvas,
+              0, sliceY, canvas.width, sliceHeight,
+              xOffset, sliceY, canvas.width, sliceHeight
+            );
+
+            // Subtle color shift
+            if (Math.random() < 0.7 * intensity) {
+              const rOffset = (Math.random() - 0.5) * 5 * intensity;
+              const gOffset = (Math.random() - 0.5) * 5 * intensity;
+              const bOffset = (Math.random() - 0.5) * 5 * intensity;
+              ctx.filter = `saturate(${1 + intensity * 0.5}) sepia(${intensity * 0.2}) drop-shadow(${rOffset}px 0px 0px red) drop-shadow(${gOffset}px 0px 0px lime) drop-shadow(${bOffset}px 0px 0px blue)`;
+              ctx.drawImage(canvas, 0, 0);
+              ctx.filter = 'none'; // Reset immediately after drawing
+            }
+            break;
+          case 1: // RGB split
+            const rgbOffset = (Math.random() * 3 + 1) * intensity;
+            ctx.filter = `url(#rgb-split) sepia(${intensity * 0.1})`; // Using SVG filter for better effect
+            ctx.drawImage(canvas, 0, 0);
+            ctx.filter = 'none';
+            break;
+          case 2: // Noise/Static
+            ctx.fillStyle = `rgba(255,255,255,${0.05 * intensity})`;
+            for(let i=0; i < 50 * intensity; i++) {
+              ctx.fillRect(Math.random() * canvas.width, Math.random() * canvas.height, 2, 2);
+            }
+            break;
+          case 3: // Vertical Jitter
+            const jitterAmount = Math.random() * 10 * intensity;
+            const jitterY = (Math.random() - 0.5) * jitterAmount;
+            ctx.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, jitterY, canvas.width, canvas.height);
+            break;
+          case 4: // Brief Monochrome/Sepia flash
+            if (Math.random() < 0.05 * intensity) {
+              ctx.filter = `grayscale(1) brightness(${1 + Math.random() * 0.2}) contrast(${1 + Math.random() * 0.2})`;
+              ctx.drawImage(canvas, 0, 0);
+              ctx.filter = 'none';
+            } else if (Math.random() < 0.05 * intensity) {
+              ctx.filter = `sepia(1) brightness(${1 + Math.random() * 0.2}) contrast(${1 + Math.random() * 0.2})`;
+              ctx.drawImage(canvas, 0, 0);
+              ctx.filter = 'none';
+            }
+            break;
+        }
+      }
+
+      // Global scanline overlay always present with glitch
+      if (intensity > 0.1) {
+        drawScanlines(intensity);
+      }
+    }
+  }
+
+  function drawScanlines(intensity) {
+    ctx.save();
+    ctx.fillStyle = `rgba(0, 0, 0, ${0.1 + intensity * 0.2})`; // Darker with more intensity
+    for (let i = 0; i < canvas.height; i += 2) {
+      ctx.fillRect(0, i, canvas.width, 1);
+    }
+    ctx.restore();
+  }
+
+
+  // --- Visualizers (Existing Logic) ---
+
+  function drawBars() {
+    const buffer = analyser ? bufferLength : 100;
+    const barWidth = (canvas.width / buffer) * config.barWidth;
+    let x = 0;
+    const centerY = canvas.height / 2;
+
+    for (let i = 0; i < buffer; i++) {
+      const val = dataArray[i] * config.sensitivity;
+      const height = val * (canvas.height / 512);
+
+      const hue = (i / buffer * 360) + config.baseHue + hueOffset;
+      ctx.fillStyle = `hsl(${hue}, 100%, 50%)`;
+
+      if (config.symmetry) {
+        ctx.fillRect(canvas.width/2 + x, centerY - height/2, barWidth, height);
+        ctx.fillRect(canvas.width/2 - x - barWidth, centerY - height/2, barWidth, height);
+      } else {
+        ctx.fillRect(x, canvas.height - height, barWidth, height);
+      }
+
+      x += barWidth + 1;
+      if (x > canvas.width/2 && config.symmetry) break;
+      if (x > canvas.width && !config.symmetry) break;
+    }
+  }
+
+  function drawCircle() {
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    const radius = Math.min(canvas.width, canvas.height) / 4;
+    const bars = 180;
+    const step = Math.floor(bufferLength / bars);
+
+    for (let i = 0; i < bars; i++) {
+      const val = dataArray[i * step] * config.sensitivity;
+      const height = (val / 255) * (radius * 1.5);
+      const rad = (i / bars) * (Math.PI * 2);
+      const hue = (i / bars * 360) + config.baseHue + hueOffset;
+
+      ctx.strokeStyle = `hsl(${hue}, 100%, 50%)`;
+      ctx.lineWidth = config.barWidth;
+      ctx.lineCap = 'round';
+
+      ctx.beginPath();
+      const x1 = cx + Math.cos(rad) * radius;
+      const y1 = cy + Math.sin(rad) * radius;
+      const x2 = cx + Math.cos(rad) * (radius + height);
+      const y2 = cy + Math.sin(rad) * (radius + height);
+
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      if (config.symmetry) {
+        const x3 = cx + Math.cos(rad) * (radius - height * 0.5);
+        const y3 = cy + Math.sin(rad) * (radius - height * 0.5);
+        ctx.globalAlpha = 0.5;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x3, y3);
+        ctx.stroke();
+        ctx.globalAlpha = 1.0;
+      }
+    }
+  }
+
+  function drawWave() {
+    ctx.lineWidth = config.barWidth;
+    ctx.strokeStyle = `hsl(${config.baseHue + hueOffset}, 100%, 50%)`;
+    ctx.beginPath();
+
+    const sliceWidth = canvas.width * 1.0 / bufferLength;
+    let x = 0;
+
+    for (let i = 0; i < bufferLength; i++) {
+      const v = dataArray[i] / 128.0;
+      const y = (v - 1) * (canvas.height / 2) * config.sensitivity + (canvas.height / 2);
+
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+
+      x += sliceWidth;
+    }
+
+    ctx.lineTo(canvas.width, canvas.height / 2);
+    ctx.stroke();
+
+    if(config.symmetry) {
+      ctx.save();
+      ctx.translate(0, canvas.height);
+      ctx.scale(1, -1);
+      ctx.globalAlpha = 0.3;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawDNA() {
+    const cx = canvas.width / 2;
+    const points = 100;
+    const step = Math.floor(bufferLength / points);
+    const spacing = canvas.height / points;
+
+    for (let i = 0; i < points; i++) {
+      const val = dataArray[i * step] * config.sensitivity;
+      const amp = (val / 255) * (canvas.width / 4);
+      const y = i * spacing;
+      const time = Date.now() * 0.002;
+      const xOffset1 = Math.sin(i * 0.1 + time) * amp;
+      const xOffset2 = Math.sin(i * 0.1 + time + Math.PI) * amp;
+
+      const hue = (i / points * 360) + config.baseHue + hueOffset;
+      ctx.fillStyle = `hsl(${hue}, 100%, 60%)`;
+
+      const size = (val / 255) * config.barWidth * 3;
+
+      ctx.beginPath();
+      ctx.arc(cx + xOffset1, y, size, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(cx + xOffset2, y, size, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (config.symmetry && i % 5 === 0) {
+        ctx.strokeStyle = `rgba(255,255,255,0.2)`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx + xOffset1, y);
+        ctx.lineTo(cx + xOffset2, y);
+        ctx.stroke();
+      }
+    }
+  }
+
+  function createOrb() {
+    return {
+      x: Math.random() * canvas.width,
+      y: Math.random() * canvas.height,
+      size: Math.random() * 5 + 2,
+      freqIndex: Math.floor(Math.random() * bufferLength),
+      speedY: Math.random() * 2 + 0.5
+    };
+  }
+
+  function drawOrbs() {
+    const bassAvg = dataArray.slice(0, 20).reduce((a,b)=>a+b) / 20;
+    const boom = bassAvg > 200;
+
+    orbParticles.forEach(p => {
+      if (!bufferLength) return;
+
+      const val = dataArray[p.freqIndex] || 0;
+      const scale = (val / 255) * config.sensitivity * 5;
+
+      p.y -= p.speedY + (scale * 0.5);
+      if (p.y < -50) p.y = canvas.height + 50;
+
+      const hue = (p.freqIndex / bufferLength * 360) + config.baseHue + hueOffset;
+
+      ctx.beginPath();
+      ctx.fillStyle = `hsla(${hue}, 100%, 60%, ${scale/4})`;
+      if(boom) ctx.fillStyle = '#FFF';
+
+      ctx.arc(p.x, p.y, Math.max(0, p.size * scale), 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  function updateStatus(msg) {
+    console.log(msg);
+    document.getElementById('file-name').textContent = msg;
+  }
+
+  // --- UI Logic ---
+  function setupUI() {
+    // Panel Toggles
+    toggleBtn.addEventListener('click', () => {
+      controlsPanel.classList.remove('translate-x-full');
+    });
+    document.getElementById('close-controls').addEventListener('click', () => {
+      controlsPanel.classList.add('translate-x-full');
+    });
+
+    // Audio Source Switching
+    document.getElementById('btn-mic').addEventListener('click', () => {
+      highlightBtn('btn-mic');
+      useMicrophone();
+    });
+
+    document.getElementById('btn-file').addEventListener('click', () => {
+      document.getElementById('file-input').click();
+    });
+
+    document.getElementById('file-input').addEventListener('change', (e) => {
+      if(e.target.files.length > 0) {
+        highlightBtn('btn-file');
+        useFile(e.target.files[0]);
+      }
+    });
+
+    function highlightBtn(id) {
+      document.getElementById('btn-mic').classList.replace('bg-cyan-600', 'bg-gray-700');
+      document.getElementById('btn-file').classList.replace('bg-cyan-600', 'bg-gray-700');
+      document.getElementById(id).classList.replace('bg-gray-700', 'bg-cyan-600');
+    }
+
+    // Recording Btn
+    document.getElementById('btn-record').addEventListener('click', toggleRecording);
+
+    // Settings Inputs
+    bindInput('mode-select', 'mode');
+    bindInput('sensitivity', 'sensitivity', true);
+    bindInput('smoothing', 'smoothing', true);
+    bindInput('bar-width', 'barWidth', true);
+    bindInput('trail', 'trail', true);
+    bindInput('symmetry', 'symmetry');
+    bindInput('auto-color', 'autoColor');
+    bindInput('hue', 'baseHue', true);
+    bindInput('glitch', 'glitch', true);
+  }
+
+  function bindInput(id, configKey, isNumber = false) {
+    const el = document.getElementById(id);
+    el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', (e) => {
+      let val = el.type === 'checkbox' ? el.checked : e.target.value;
+      if (isNumber) val = parseFloat(val);
+      config[configKey] = val;
+
+      // Update number display if exists
+      const display = document.getElementById(`val-${id.replace('-select', '').replace('bar-width', 'barwidth')}`);
+      if (display) display.innerText = val;
+    });
+  }
+
+  // Run
+  init();
+
+</script>
+</body>
+</html>
